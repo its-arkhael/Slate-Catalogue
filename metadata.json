@@ -1,0 +1,8 @@
+{
+  "name": "Remix SLATE Catalogue",
+  "description": "Construction cost estimation, regional material price index, and Bill of Quantities (BOQ) engineering workspace for Cagayan de Oro City, Philippines.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

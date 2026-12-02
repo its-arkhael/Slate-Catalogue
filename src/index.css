@@ -1,0 +1,132 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --slate-vellum: #fbf8ef;
+  --slate-vellum-alt: #f3eedc;
+  --slate-ash: #6c7476;
+  --slate-umber: #4e3629;
+  --slate-shadow: #1b1e20;
+  --slate-ironsteel: #2f3640;
+  --slate-blueprint: #005f73;
+  --slate-cerulean: #0081a7;
+  --slate-hazard: #f26419;
+  --slate-amber: #ffb606;
+  --slate-sage: #3b5a4a;
+
+  --font-display: "Norwester", "Fredoka", sans-serif;
+  --font-ui: "Fredoka", sans-serif;
+  --font-serif: "Merriweather", Georgia, serif;
+  --font-slab: "Roboto Slab", "Consolas", monospace;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-radius: 0px !important;
+  }
+
+  .status-pill {
+    border-radius: 9999px !important;
+  }
+
+  html,
+  body {
+    background-color: var(--slate-vellum);
+    color: var(--slate-shadow);
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  html.dark,
+  html.dark body {
+    background-color: var(--slate-shadow);
+    color: var(--slate-vellum);
+    color-scheme: dark;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: 0.02em;
+  }
+
+  .font-ui {
+    font-family: var(--font-ui);
+  }
+
+  .font-serif-prose {
+    font-family: var(--font-serif);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-slab);
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--slate-blueprint);
+    outline-offset: 2px;
+  }
+
+  html.dark button:focus-visible,
+  html.dark a:focus-visible,
+  html.dark input:focus-visible,
+  html.dark select:focus-visible,
+  html.dark textarea:focus-visible {
+    outline: 2px solid var(--slate-amber);
+    outline-offset: 2px;
+  }
+}
+
+.drafting-grid-bg {
+  background-color: #fbf8ef;
+  background-image:
+    linear-gradient(to right, rgba(108, 116, 118, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(108, 116, 118, 0.16) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+html.dark .drafting-grid-bg {
+  background-color: #1b1e20;
+  background-image:
+    linear-gradient(to right, rgba(108, 116, 118, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(108, 116, 118, 0.22) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-full {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 1px solid #1b1e20 !important;
+    box-shadow: none !important;
+  }
+}
