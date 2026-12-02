@@ -6,6 +6,7 @@ import {
   deleteOwnedMaterialD1,
   deleteUserBoqD1,
   deleteUserOrderD1,
+  ensureD1Initialized,
   findUserByIdD1,
   findUserForLoginD1,
   listMaterialsD1,
@@ -189,6 +190,8 @@ export default {
     }
 
     try {
+      await ensureD1Initialized(env.DB);
+
       // ========================================================================
       // AUTHENTICATION ROUTES
       // ========================================================================

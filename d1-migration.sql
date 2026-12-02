@@ -1,9 +1,3 @@
--- SLATE Catalogue D1 Schema & Initial scatalogue Administrator Seed
--- Apply to Cloudflare D1 Free Tier with:
---   npx wrangler d1 execute slate-catalogue-db --remote --file=./d1-migration.sql
-
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
@@ -87,7 +81,6 @@ CREATE INDEX IF NOT EXISTS idx_materials_barangay ON materials(barangay);
 CREATE INDEX IF NOT EXISTS idx_materials_updated_name ON materials(updated_at DESC, name ASC);
 CREATE INDEX IF NOT EXISTS idx_materials_owner ON materials(owner_user_id);
 
--- Seed the scatalogue administrator account (password: SCAT2026) using Web Crypto PBKDF2-SHA256
 INSERT OR IGNORE INTO users (id, username, password_hash, full_name, organization, barangay, created_at)
 VALUES (
   'usr-scatalogue-01',
