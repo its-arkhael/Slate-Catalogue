@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "slate-catalogue-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+      "database_id": "e12d3ea7-1f98-4a3f-ba2b-091151801479"
     }
   ]
 }
