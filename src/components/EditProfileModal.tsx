@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Pencil, X } from 'lucide-react';
+import { Pencil, Trash2, X } from 'lucide-react';
 import type { SlateUser } from '../types/slate';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface EditProfileModalProps {
   user: SlateUser;
@@ -12,12 +13,14 @@ interface EditProfileModalProps {
     password?: string;
     confirmPassword?: string;
   }) => Promise<void>;
+  onDeleteAccount: () => Promise<void>;
 }
 
 export const EditProfileModal: React.FC<EditProfileModalProps> = ({
   user,
   onClose,
   onSave,
+  onDeleteAccount,
 }) => {
   const [fullName, setFullName] = useState(user.fullName);
   const [organization, setOrganization] = useState(user.organization);
@@ -26,16 +29,18 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isDeleteDialogOpen && !isDeletingAccount) {
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, isDeleteDialogOpen, isDeletingAccount]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -204,25 +209,67 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
             </div>
           </div>
 
-          <div className="pt-3 border-t border-[#6c7476]/40 flex items-center justify-end gap-3">
+          <div className="pt-3 border-t border-[#6c7476]/40 flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
-              onClick={onClose}
-              disabled={isSaving}
-              className="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider bg-[#f3eedc] dark:bg-[#2f3640] text-[#1b1e20] dark:text-[#fbf8ef] border border-[#1b1e20] dark:border-[#6c7476] hover:bg-[#2f3640] hover:text-[#fbf8ef] dark:hover:bg-[#fbf8ef] dark:hover:text-[#1b1e20] transition-colors duration-150 cursor-pointer"
+              onClick={() => {
+                setError(null);
+                setIsDeleteDialogOpen(true);
+              }}
+              disabled={isSaving || isDeletingAccount}
+              className="px-3.5 py-2.5 text-xs font-semibold uppercase tracking-wider bg-[#f26419]/15 dark:bg-[#f26419]/20 text-[#4e3629] dark:text-[#ffb606] border border-[#f26419] hover:bg-[#f26419] hover:text-[#fbf8ef] disabled:opacity-50 transition-colors duration-150 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              Cancel
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Permanently Delete Account</span>
             </button>
-            <button
-              type="submit"
-              disabled={isSaving}
-              className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wider bg-[#005f73] text-[#fbf8ef] border border-[#1b1e20] dark:border-[#0081a7] hover:bg-[#0081a7] disabled:opacity-50 transition-colors duration-150 cursor-pointer"
-            >
-              {isSaving ? 'Saving...' : 'Save Changes'}
-            </button>
+
+            <div className="flex items-center gap-3 ml-auto">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSaving || isDeletingAccount}
+                className="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider bg-[#f3eedc] dark:bg-[#2f3640] text-[#1b1e20] dark:text-[#fbf8ef] border border-[#1b1e20] dark:border-[#6c7476] hover:bg-[#2f3640] hover:text-[#fbf8ef] dark:hover:bg-[#fbf8ef] dark:hover:text-[#1b1e20] transition-colors duration-150 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSaving || isDeletingAccount}
+                className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wider bg-[#005f73] text-[#fbf8ef] border border-[#1b1e20] dark:border-[#0081a7] hover:bg-[#0081a7] disabled:opacity-50 transition-colors duration-150 cursor-pointer"
+              >
+                {isSaving ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
           </div>
         </form>
       </div>
+
+      <ConfirmDialog
+        mode="account-delete"
+        open={isDeleteDialogOpen}
+        username={user.username}
+        fullName={user.fullName}
+        isBusy={isDeletingAccount}
+        onCancel={() => {
+          if (!isDeletingAccount) {
+            setIsDeleteDialogOpen(false);
+          }
+        }}
+        onConfirm={async () => {
+          setIsDeletingAccount(true);
+          setError(null);
+          try {
+            await onDeleteAccount();
+          } catch (err) {
+            setError(
+              err instanceof Error ? err.message : 'Unable to permanently delete account.'
+            );
+            setIsDeleteDialogOpen(false);
+          } finally {
+            setIsDeletingAccount(false);
+          }
+        }}
+      />
     </div>
   );
 };

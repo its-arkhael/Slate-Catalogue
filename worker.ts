@@ -4,6 +4,7 @@ import {
   createUserAccountD1,
   createUserOrderD1,
   deleteOwnedMaterialD1,
+  deleteUserAccountD1,
   deleteUserBoqD1,
   deleteUserOrderD1,
   ensureD1Initialized,
@@ -305,6 +306,17 @@ export default {
           }
           throw err;
         }
+      }
+
+      if (pathname === '/api/auth/account' && method === 'DELETE') {
+        const auth = await requireAuth(request, env);
+        if ('errorResponse' in auth) return auth.errorResponse;
+
+        const deleted = await deleteUserAccountD1(env.DB, auth.user.id);
+        if (!deleted) {
+          return jsonResponse({ error: 'Account not found.' }, 404);
+        }
+        return jsonResponse({ deleted: true });
       }
 
       // ========================================================================

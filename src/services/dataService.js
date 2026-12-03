@@ -151,6 +151,18 @@ export function logoutUser() {
   currentUser = null;
 }
 
+/**
+ * Permanently deletes the authenticated user's account, uploads, BOQs, and receipts.
+ * @returns {Promise<{ deleted: boolean }>}
+ */
+export async function deleteUserAccount() {
+  const result = await apiRequest('/api/auth/account', {
+    method: 'DELETE',
+  });
+  logoutUser();
+  return result;
+}
+
 // ============================================================================
 // MATERIALS & UPLOADER SQL OPERATIONS
 // ============================================================================

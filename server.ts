@@ -9,6 +9,7 @@ import {
   createUserAccount,
   createUserOrder,
   deleteOwnedMaterial,
+  deleteUserAccount,
   deleteUserBoq,
   deleteUserOrder,
   findUserById,
@@ -249,6 +250,20 @@ async function startServer() {
       }
       console.error('Profile update error:', err);
       res.status(500).json({ error: 'Unable to update profile.' });
+    }
+  });
+
+  app.delete('/api/auth/account', requireAuth, (req: AuthRequest, res: Response) => {
+    try {
+      const deleted = deleteUserAccount(req.authUser!.id);
+      if (!deleted) {
+        res.status(404).json({ error: 'Account not found.' });
+        return;
+      }
+      res.json({ deleted: true });
+    } catch (err) {
+      console.error('Account deletion error:', err);
+      res.status(500).json({ error: 'Unable to permanently delete account.' });
     }
   });
 

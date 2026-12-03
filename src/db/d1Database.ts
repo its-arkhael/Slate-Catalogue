@@ -442,6 +442,23 @@ export async function updateUserProfileD1(
   return updated;
 }
 
+export async function deleteUserAccountD1(db: D1Database, userId: string): Promise<boolean> {
+  const existing = await db
+    .prepare('SELECT id FROM users WHERE id = ?')
+    .bind(userId)
+    .first<{ id: string }>();
+  if (!existing) return false;
+
+  await db.batch([
+    db.prepare('DELETE FROM materials WHERE owner_user_id = ?').bind(userId),
+    db.prepare('DELETE FROM price_logs WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM saved_boqs WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM orders WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
+  ]);
+  return true;
+}
+
 interface RawMaterialRow {
   id: string;
   code: string;

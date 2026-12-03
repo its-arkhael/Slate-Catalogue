@@ -399,6 +399,26 @@ export function updateUserProfile(
   return updated;
 }
 
+export function deleteUserAccount(userId: string): boolean {
+  const db = getDb();
+  const existing = db.prepare('SELECT id FROM users WHERE id = ?').get(userId);
+  if (!existing) return false;
+
+  db.exec('BEGIN TRANSACTION');
+  try {
+    db.prepare('DELETE FROM materials WHERE owner_user_id = ?').run(userId);
+    db.prepare('DELETE FROM price_logs WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM saved_boqs WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM orders WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    db.exec('COMMIT');
+    return true;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 interface RawMaterialRow {
   id: string;
   code: string;

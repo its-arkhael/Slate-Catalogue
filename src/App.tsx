@@ -28,6 +28,7 @@ import {
   deleteMaterialEntry,
   deleteOrder,
   deleteSavedBoq,
+  deleteUserAccount,
   getCurrentUser,
   getMaterials,
   getOrders,
@@ -190,6 +191,23 @@ export default function App() {
     setUser(updatedUser);
     const refreshedMaterials = await getMaterials();
     setMaterials(refreshedMaterials);
+  };
+
+  const handleDeleteAccount = async () => {
+    await deleteUserAccount();
+    setUser(null);
+    setSavedBoqs([]);
+    setOrders([]);
+    setActiveBoq(null);
+    setActiveReceipt(null);
+    setIsEditProfileOpen(false);
+    try {
+      const refreshedMaterials = await getMaterials();
+      setMaterials(refreshedMaterials);
+    } catch {
+      // Public catalogue reload failure does not block revocation
+    }
+    navigate('/');
   };
 
   const handleStartNewBoq = () => {
@@ -455,6 +473,7 @@ export default function App() {
           user={user}
           onClose={() => setIsEditProfileOpen(false)}
           onSave={handleUpdateProfile}
+          onDeleteAccount={handleDeleteAccount}
         />
       )}
     </div>
