@@ -10,6 +10,7 @@ import {
   ensureD1Initialized,
   findUserByIdD1,
   findUserForLoginD1,
+  getPersistentSessionSecretD1,
   listMaterialsD1,
   listOrdersByUserD1,
   listSavedBoqsByUserD1,
@@ -53,21 +54,18 @@ const VALID_CATEGORIES = new Set<MaterialItem['category']>([
   'Fasteners',
 ]);
 
-let ephemeralFallbackSecret: string | null = null;
+const SESSION_COOKIE_NAME = 'slate_session';
+const SESSION_TTL_SECONDS = 365 * 24 * 60 * 60;
+let cachedIsolateSecret: string | null = null;
 
-function getSessionSecret(env: Env): string {
+async function getSessionSecret(env: Env): Promise<string> {
   if (env.SESSION_SECRET && env.SESSION_SECRET.trim().length > 0) {
     return env.SESSION_SECRET.trim();
   }
-  if (!ephemeralFallbackSecret) {
-    const bytes = new Uint8Array(32);
-    crypto.getRandomValues(bytes);
-    ephemeralFallbackSecret = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    console.warn(
-      'SESSION_SECRET is not configured in Cloudflare Workers; using an ephemeral per-isolate fallback. Run `npx wrangler secret put SESSION_SECRET` for persistent sessions.'
-    );
+  if (!cachedIsolateSecret) {
+    cachedIsolateSecret = await getPersistentSessionSecretD1(env.DB);
   }
-  return ephemeralFallbackSecret;
+  return cachedIsolateSecret;
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -101,7 +99,7 @@ async function importHmacKey(secret: string): Promise<CryptoKey> {
 async function signToken(userId: string, secret: string): Promise<string> {
   const payloadJson = JSON.stringify({
     sub: userId,
-    exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    exp: Date.now() + SESSION_TTL_SECONDS * 1000,
   });
   const payloadB64 = bytesToBase64Url(new TextEncoder().encode(payloadJson));
   const key = await importHmacKey(secret);
@@ -136,12 +134,86 @@ async function verifyToken(token: string, secret: string): Promise<string | null
   }
 }
 
-function jsonResponse(data: unknown, status = 200): Response {
+function isHttpsRequest(request: Request, url: URL): boolean {
+  const forwardedProto = String(request.headers.get('x-forwarded-proto') || '')
+    .split(',')[0]
+    .trim();
+  return url.protocol === 'https:' || forwardedProto === 'https';
+}
+
+function buildSessionCookie(
+  request: Request,
+  url: URL,
+  token: string,
+  maxAgeSeconds = SESSION_TTL_SECONDS
+): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (isHttpsRequest(request, url)) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+function parseCookieToken(request: Request): string | null {
+  const raw = request.headers.get('cookie');
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function passesCookieCsrfCheck(request: Request): boolean {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true;
+  }
+  if (request.headers.get('x-requested-with') === 'XMLHttpRequest') {
+    return true;
+  }
+  const origin = request.headers.get('origin');
+  const host = String(
+    request.headers.get('x-forwarded-host') || request.headers.get('host') || ''
+  )
+    .split(',')[0]
+    .trim();
+  if (origin && host) {
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function jsonResponse(
+  data: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      ...(extraHeaders || {}),
     },
   });
 }
@@ -162,11 +234,26 @@ async function requireAuth(
   env: Env
 ): Promise<{ user: SlateUser } | { errorResponse: Response }> {
   const header = request.headers.get('authorization');
-  if (!header || !header.startsWith('Bearer ')) {
+  let token: string | null = null;
+  let viaCookie = false;
+
+  if (header && header.startsWith('Bearer ')) {
+    token = header.slice('Bearer '.length).trim();
+  } else {
+    token = parseCookieToken(request);
+    viaCookie = Boolean(token);
+  }
+
+  if (!token) {
     return { errorResponse: jsonResponse({ error: 'Authentication required.' }, 401) };
   }
-  const token = header.slice('Bearer '.length).trim();
-  const userId = await verifyToken(token, getSessionSecret(env));
+
+  if (viaCookie && !passesCookieCsrfCheck(request)) {
+    return { errorResponse: jsonResponse({ error: 'Cross-site state mutation blocked.' }, 403) };
+  }
+
+  const secret = await getSessionSecret(env);
+  const userId = await verifyToken(token, secret);
   if (!userId) {
     return { errorResponse: jsonResponse({ error: 'Session expired or invalid token.' }, 401) };
   }
@@ -220,8 +307,11 @@ export default {
         if (check.needsRehash) {
           await upgradeUserPasswordHashD1(env.DB, record.user.id, password);
         }
-        const token = await signToken(record.user.id, getSessionSecret(env));
-        return jsonResponse({ user: record.user, token });
+        const secret = await getSessionSecret(env);
+        const token = await signToken(record.user.id, secret);
+        return jsonResponse({ user: record.user, token }, 200, {
+          'Set-Cookie': buildSessionCookie(request, url, token),
+        });
       }
 
       if (pathname === '/api/auth/register' && method === 'POST') {
@@ -247,8 +337,11 @@ export default {
             organization,
             barangay,
           });
-          const token = await signToken(user.id, getSessionSecret(env));
-          return jsonResponse({ user, token }, 201);
+          const secret = await getSessionSecret(env);
+          const token = await signToken(user.id, secret);
+          return jsonResponse({ user, token }, 201, {
+            'Set-Cookie': buildSessionCookie(request, url, token),
+          });
         } catch (err) {
           if (err instanceof Error && err.message === 'USERNAME_EXISTS') {
             return jsonResponse({ error: 'An account with this username already exists.' }, 409);
@@ -257,10 +350,23 @@ export default {
         }
       }
 
+      if (pathname === '/api/auth/logout' && method === 'POST') {
+        if (!passesCookieCsrfCheck(request)) {
+          return jsonResponse({ error: 'Cross-site logout blocked.' }, 403);
+        }
+        return jsonResponse({ loggedOut: true }, 200, {
+          'Set-Cookie': buildSessionCookie(request, url, '', 0),
+        });
+      }
+
       if (pathname === '/api/auth/me' && method === 'GET') {
         const auth = await requireAuth(request, env);
         if ('errorResponse' in auth) return auth.errorResponse;
-        return jsonResponse({ user: auth.user });
+        const secret = await getSessionSecret(env);
+        const token = await signToken(auth.user.id, secret);
+        return jsonResponse({ user: auth.user, token }, 200, {
+          'Set-Cookie': buildSessionCookie(request, url, token),
+        });
       }
 
       if (pathname === '/api/auth/profile' && method === 'PATCH') {
@@ -316,7 +422,9 @@ export default {
         if (!deleted) {
           return jsonResponse({ error: 'Account not found.' }, 404);
         }
-        return jsonResponse({ deleted: true });
+        return jsonResponse({ deleted: true }, 200, {
+          'Set-Cookie': buildSessionCookie(request, url, '', 0),
+        });
       }
 
       // ========================================================================

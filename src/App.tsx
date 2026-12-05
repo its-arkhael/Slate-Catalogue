@@ -34,6 +34,7 @@ import {
   getOrders,
   getSavedBoqs,
   logoutUser,
+  restoreSession,
   saveBoq,
   updateMaterialPrice,
   updateUserProfile,
@@ -58,15 +59,20 @@ const PROTECTED_ROUTES: RoutePath[] = [
   '/receipt',
 ];
 
-function parseInitialRoute(hasSession: boolean): RoutePath {
+function parseRequestedRoute(): RoutePath {
   const path = window.location.pathname as RoutePath;
   if (VALID_ROUTES.includes(path)) {
-    if (PROTECTED_ROUTES.includes(path) && !hasSession) {
-      return '/auth';
-    }
     return path;
   }
   return '/';
+}
+
+function parseInitialRoute(hasSession: boolean): RoutePath {
+  const path = parseRequestedRoute();
+  if (PROTECTED_ROUTES.includes(path) && !hasSession) {
+    return '/auth';
+  }
+  return path;
 }
 
 function createBlankBoq(user: SlateUser): SavedBoq {
@@ -92,9 +98,8 @@ function createBlankBoq(user: SlateUser): SavedBoq {
 
 export default function App() {
   const [user, setUser] = useState<SlateUser | null>(() => getCurrentUser());
-  const [route, setRoute] = useState<RoutePath>(() =>
-    parseInitialRoute(Boolean(getCurrentUser()))
-  );
+  const [route, setRoute] = useState<RoutePath>(() => parseRequestedRoute());
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(() => !getCurrentUser());
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
   const [savedBoqs, setSavedBoqs] = useState<SavedBoq[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
@@ -112,6 +117,46 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', displayTheme === 'drafting-dark');
   }, [displayTheme]);
+
+  useEffect(() => {
+    let cancelled = false;
+    restoreSession()
+      .then(async (restoredUser) => {
+        if (cancelled) return;
+        if (restoredUser) {
+          setUser(restoredUser);
+          setActiveBoq((prev) => prev || createBlankBoq(restoredUser));
+          try {
+            const [boqsList, ordersList] = await Promise.all([
+              getSavedBoqs(),
+              getOrders(),
+            ]);
+            if (!cancelled) {
+              setSavedBoqs(boqsList);
+              setOrders(ordersList);
+            }
+          } catch (err) {
+            console.error('Failed to load user workspace data:', err);
+          }
+        } else {
+          const requested = parseRequestedRoute();
+          if (PROTECTED_ROUTES.includes(requested)) {
+            setRoute('/auth');
+            if (window.location.pathname !== '/auth') {
+              window.history.replaceState({ route: '/auth' }, '', '/auth');
+            }
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsRestoringSession(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -169,8 +214,8 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
-  const handleLogout = () => {
-    logoutUser();
+  const handleLogout = async () => {
+    await logoutUser();
     setUser(null);
     setSavedBoqs([]);
     setOrders([]);
@@ -412,6 +457,14 @@ export default function App() {
           onNavigate={navigate}
         />
       )}
+
+      {isRestoringSession && PROTECTED_ROUTES.includes(route) && !user ? (
+        <main className="flex-1 flex items-center justify-center p-8">
+          <div className="border border-[#1b1e20] dark:border-[#6c7476] bg-[#f3eedc] dark:bg-[#2f3640] px-6 py-4 font-mono-tabular text-xs uppercase tracking-wider text-[#1b1e20] dark:text-[#fbf8ef]">
+            Restoring SLATE workspace session...
+          </div>
+        </main>
+      ) : null}
 
       {route === '/dashboard' && user && (
         <DashboardView

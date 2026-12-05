@@ -30,7 +30,10 @@ export function getAuthToken() {
  */
 function authHeaders() {
   /** @type {Record<string, string>} */
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+  };
   if (authToken) {
     headers.Authorization = `Bearer ${authToken}`;
   }
@@ -45,6 +48,7 @@ function authHeaders() {
  */
 async function apiRequest(url, options = {}) {
   const response = await fetch(url, {
+    credentials: 'include',
     ...options,
     headers: {
       ...authHeaders(),
@@ -146,9 +150,49 @@ export async function updateUserProfile({ fullName, organization, username, pass
   return data.user;
 }
 
-export function logoutUser() {
+/**
+ * Restores an active signed-in session from the server HttpOnly session cookie on page reload.
+ * @returns {Promise<import('../types/slate').SlateUser | null>}
+ */
+export async function restoreSession() {
+  try {
+    const response = await fetch('/api/auth/me', {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        ...authHeaders(),
+      },
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const data = /** @type {{ user: import('../types/slate').SlateUser, token?: string }} */ (
+      await response.json()
+    );
+    if (data?.token) {
+      setAuthToken(data.token);
+    }
+    currentUser = data?.user || null;
+    return currentUser;
+  } catch {
+    return null;
+  }
+}
+
+export async function logoutUser() {
   setAuthToken(null);
   currentUser = null;
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+  } catch {
+    // Best-effort cookie clear; local session already cleared
+  }
 }
 
 /**
@@ -159,7 +203,8 @@ export async function deleteUserAccount() {
   const result = await apiRequest('/api/auth/account', {
     method: 'DELETE',
   });
-  logoutUser();
+  setAuthToken(null);
+  currentUser = null;
   return result;
 }
 

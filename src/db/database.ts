@@ -262,6 +262,24 @@ export function getDb(): DatabaseSync {
   return dbInstance;
 }
 
+export function getPersistentSessionSecret(): string {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT value FROM app_meta WHERE key = 'server_session_secret_v1'")
+    .get() as { value: string } | undefined;
+  if (existing?.value) {
+    return existing.value;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  db.prepare(
+    "INSERT OR IGNORE INTO app_meta (key, value) VALUES ('server_session_secret_v1', ?)"
+  ).run(generated);
+  const stored = db
+    .prepare("SELECT value FROM app_meta WHERE key = 'server_session_secret_v1'")
+    .get() as { value: string } | undefined;
+  return stored?.value || generated;
+}
+
 interface RawUserRow {
   id: string;
   username: string;

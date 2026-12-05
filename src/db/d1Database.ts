@@ -274,6 +274,25 @@ export async function ensureD1Initialized(db: D1Database): Promise<void> {
   d1InitializedInIsolate = true;
 }
 
+export async function getPersistentSessionSecretD1(db: D1Database): Promise<string> {
+  await ensureD1Initialized(db);
+  const existing = await db
+    .prepare("SELECT value FROM app_meta WHERE key = 'server_session_secret_v1'")
+    .first<{ value: string }>();
+  if (existing?.value) {
+    return existing.value;
+  }
+  const generated = randomHex(32);
+  await db
+    .prepare("INSERT OR IGNORE INTO app_meta (key, value) VALUES ('server_session_secret_v1', ?)")
+    .bind(generated)
+    .run();
+  const stored = await db
+    .prepare("SELECT value FROM app_meta WHERE key = 'server_session_secret_v1'")
+    .first<{ value: string }>();
+  return stored?.value || generated;
+}
+
 interface RawUserRow {
   id: string;
   username: string;

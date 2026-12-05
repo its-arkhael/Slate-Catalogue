@@ -15,6 +15,7 @@ import {
   findUserById,
   findUserForLogin,
   getDb,
+  getPersistentSessionSecret,
   listMaterials,
   listOrdersByUser,
   listSavedBoqsByUser,
@@ -29,8 +30,18 @@ import {
 dotenv.config();
 
 const PORT = Number(process.env.PORT) || 3000;
-const SESSION_SECRET =
-  process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_COOKIE_NAME = 'slate_session';
+const SESSION_TTL_SECONDS = 365 * 24 * 60 * 60;
+
+let cachedSessionSecret: string | null = null;
+function getSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+  if (!cachedSessionSecret) {
+    cachedSessionSecret = getPersistentSessionSecret();
+  }
+  return cachedSessionSecret;
+}
 
 const VALID_CATEGORIES = new Set<MaterialItem['category']>([
   'Cement',
@@ -57,25 +68,27 @@ interface AuthRequest extends Request {
 }
 
 function signToken(userId: string): string {
+  const secret = getSessionSecret();
   const payload = Buffer.from(
     JSON.stringify({
       sub: userId,
-      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+      exp: Date.now() + SESSION_TTL_SECONDS * 1000,
     })
   ).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', secret)
     .update(payload)
     .digest('base64url');
   return `${payload}.${sig}`;
 }
 
 function verifyToken(token: string): string | null {
+  const secret = getSessionSecret();
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', secret)
     .update(payload)
     .digest('base64url');
   const a = Buffer.from(sig);
@@ -97,13 +110,86 @@ function verifyToken(token: string): string | null {
   }
 }
 
+function isHttpsRequest(req: Request): boolean {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  return req.secure || forwardedProto === 'https';
+}
+
+function buildSessionCookie(req: Request, token: string, maxAgeSeconds = SESSION_TTL_SECONDS): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (isHttpsRequest(req)) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+function parseCookieToken(req: Request): string | null {
+  const raw = req.headers.cookie;
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function passesCookieCsrfCheck(req: Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true;
+  }
+  if (req.headers['x-requested-with'] === 'XMLHttpRequest') {
+    return true;
+  }
+  const origin = req.headers.origin;
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  if (origin && host) {
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) {
+  let token: string | null = null;
+  let viaCookie = false;
+
+  if (header && header.startsWith('Bearer ')) {
+    token = header.slice('Bearer '.length).trim();
+  } else {
+    token = parseCookieToken(req);
+    viaCookie = Boolean(token);
+  }
+
+  if (!token) {
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
-  const token = header.slice('Bearer '.length).trim();
+
+  if (viaCookie && !passesCookieCsrfCheck(req)) {
+    res.status(403).json({ error: 'Cross-site state mutation blocked.' });
+    return;
+  }
+
   const userId = verifyToken(token);
   if (!userId) {
     res.status(401).json({ error: 'Session expired or invalid token.' });
@@ -119,10 +205,12 @@ function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
 }
 
 async function startServer() {
-  // Initialize SQLite schema & migrate premade CDO catalogue data
+  // Initialize SQLite schema & persistent session signing secret
   getDb();
+  getSessionSecret();
 
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
   // ============================================================================
@@ -153,6 +241,7 @@ async function startServer() {
         return;
       }
       const token = signToken(record.user.id);
+      res.setHeader('Set-Cookie', buildSessionCookie(req, token));
       res.json({ user: record.user, token });
     } catch (err) {
       console.error('Login error:', err);
@@ -183,6 +272,7 @@ async function startServer() {
         barangay,
       });
       const token = signToken(user.id);
+      res.setHeader('Set-Cookie', buildSessionCookie(req, token));
       res.status(201).json({ user, token });
     } catch (err) {
       if (err instanceof Error && err.message === 'USERNAME_EXISTS') {
@@ -194,8 +284,19 @@ async function startServer() {
     }
   });
 
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    if (!passesCookieCsrfCheck(req)) {
+      res.status(403).json({ error: 'Cross-site logout blocked.' });
+      return;
+    }
+    res.setHeader('Set-Cookie', buildSessionCookie(req, '', 0));
+    res.json({ loggedOut: true });
+  });
+
   app.get('/api/auth/me', requireAuth, (req: AuthRequest, res: Response) => {
-    res.json({ user: req.authUser });
+    const token = signToken(req.authUser!.id);
+    res.setHeader('Set-Cookie', buildSessionCookie(req, token));
+    res.json({ user: req.authUser, token });
   });
 
   app.patch('/api/auth/profile', requireAuth, (req: AuthRequest, res: Response) => {
@@ -260,6 +361,7 @@ async function startServer() {
         res.status(404).json({ error: 'Account not found.' });
         return;
       }
+      res.setHeader('Set-Cookie', buildSessionCookie(req, '', 0));
       res.json({ deleted: true });
     } catch (err) {
       console.error('Account deletion error:', err);
